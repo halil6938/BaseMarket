@@ -1,0 +1,183 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ── Helpers ──────────────────────────────────────────────────────────
+
+    /// Utilisateur connecté
+    function isAuth() {
+      return request.auth != null;
+    }
+
+    /// L'utilisateur connecté est le propriétaire du shop ciblé
+    function isShopOwner(shopId) {
+      return isAuth() &&
+        get(/databases/$(database)/documents/shops/$(shopId)).data.ownerId
+          == request.auth.uid;
+    }
+
+    /// Le champ shopId dans le document à écrire correspond à un shop dont
+    /// l'utilisateur est propriétaire
+    function ownsWrittenShop() {
+      return isShopOwner(request.resource.data.shopId);
+    }
+
+    /// Rôle de l'utilisateur connecté (null si non connecté / sans doc).
+    function userRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid))
+        .data.get('role', 'client');
+    }
+
+    /// Compte maître : campagnes de notifications. Le super admin hérite
+    /// de tous les droits admin.
+    function isAdmin() {
+      return isAuth() && userRole() in ['admin', 'superadmin'];
+    }
+
+    /// Super admin : maintenance du site + blocage des magasins.
+    /// Attribué uniquement à la main via la console Firebase.
+    function isSuperAdmin() {
+      return isAuth() && userRole() == 'superadmin';
+    }
+
+    /// Vrai si le rideau de maintenance est baissé.
+    function maintenanceOn() {
+      return exists(/databases/$(database)/documents/config/app) &&
+        get(/databases/$(database)/documents/config/app)
+          .data.get('maintenance', false) == true;
+    }
+
+    /// Vrai si le magasin est bloqué par l'administration.
+    function shopBlocked(shopId) {
+      return get(/databases/$(database)/documents/shops/$(shopId))
+        .data.get('blockedByAdmin', false) == true;
+    }
+
+    /// Place restante sur un créneau de retrait. Le compteur est tenu à jour
+    /// par la Cloud Function syncSlotCounts. 2 = kMaxBookingsPerSlot (app).
+    function slotHasRoom(shopId, slot) {
+      return !(slot is string) ||
+        !exists(/databases/$(database)/documents/slotCounts/$(shopId)) ||
+        get(/databases/$(database)/documents/slotCounts/$(shopId))
+          .data.get('counts', {}).get(slot, 0) < 2;
+    }
+
+    // ── Users ─────────────────────────────────────────────────────────────
+    // Chaque utilisateur lit/écrit uniquement son propre profil.
+
+    match /users/{uid} {
+      allow read:   if isAuth() && request.auth.uid == uid;
+      // Création : impossible de s'attribuer soi-même un rôle (admin,
+      // superadmin…) ou un magasin — sinon n'importe quel nouveau compte
+      // pourrait se déclarer super admin.
+      allow create: if isAuth() && request.auth.uid == uid
+                    && request.resource.data.get('role', 'client') == 'client'
+                    && request.resource.data.get('ownedShopId', null) == null;
+      // Le rôle n'est jamais modifiable depuis l'app ; ownedShopId seulement
+      // pour un magasin dont l'utilisateur est réellement propriétaire.
+      allow update: if isAuth() && request.auth.uid == uid
+                    && !request.resource.data.diff(resource.data)
+                        .affectedKeys().hasAny(['role'])
+                    && (!request.resource.data.diff(resource.data)
+                          .affectedKeys().hasAny(['ownedShopId'])
+                        || isShopOwner(request.resource.data.ownedShopId));
+    }
+
+    // ── Shops ─────────────────────────────────────────────────────────────
+    // Lecture publique. Création réservée à l'admin (impossible depuis l'app).
+    // Modification réservée au propriétaire du shop.
+
+    match /shops/{shopId} {
+      allow read:   if true;
+      allow create: if false;                    // Admin uniquement (console Firebase)
+      // Le super admin peut tout modifier (blocage administratif).
+      // Le propriétaire peut gérer sa boutique mais ne peut changer ni
+      // l'ownerId, ni son propre statut de blocage.
+      allow update: if isSuperAdmin()
+                    || (isAuth()
+                        && request.auth.uid == resource.data.ownerId
+                        && request.resource.data.ownerId == resource.data.ownerId
+                        && request.resource.data.get('blockedByAdmin', false)
+                           == resource.data.get('blockedByAdmin', false));
+      allow delete: if false;
+    }
+
+    // ── Config globale ────────────────────────────────────────────────────
+    // Lecture publique (le rideau de maintenance doit s'afficher même avant
+    // connexion). Écriture réservée au super admin.
+
+    match /config/{docId} {
+      allow read:  if true;
+      allow write: if isSuperAdmin();
+    }
+
+    // ── Products ──────────────────────────────────────────────────────────
+    // Lecture publique (catalogue visible par tous).
+    // Écriture réservée au propriétaire du shop correspondant.
+
+    match /products/{productId} {
+      allow read:   if true;
+      allow create: if isAuth() && ownsWrittenShop();
+      allow update: if isAuth() && isShopOwner(resource.data.shopId);
+      allow delete: if isAuth() && isShopOwner(resource.data.shopId);
+    }
+
+    // ── Orders ────────────────────────────────────────────────────────────
+    // Création : client authentifié (son uid doit correspondre à clientId).
+    // Lecture   : le client de la commande OU le propriétaire du shop.
+    // Mise à jour du statut : propriétaire du shop uniquement.
+    //   (le client ne peut pas modifier sa commande une fois soumise)
+
+    match /orders/{orderId} {
+      // Verrou serveur : aucune commande pendant la maintenance, ni vers un
+      // magasin bloqué par l'administration (même depuis une app en cache).
+      allow create: if isAuth()
+                    && request.resource.data.clientId == request.auth.uid
+                    && request.resource.data.status == 'pending'
+                    && !maintenanceOn()
+                    && !shopBlocked(request.resource.data.shopId)
+                    && slotHasRoom(request.resource.data.shopId,
+                                   request.resource.data.get('pickupSlot', ''));
+
+      allow read:   if isAuth() && (
+                      request.auth.uid == resource.data.clientId ||
+                      isShopOwner(resource.data.shopId)
+                    );
+
+      allow update: if isAuth() && isShopOwner(resource.data.shopId)
+                    // Le shopId et clientId ne peuvent pas changer
+                    && request.resource.data.shopId == resource.data.shopId
+                    && request.resource.data.clientId == resource.data.clientId;
+
+      allow delete: if false;
+    }
+
+    // ── Compteurs de créneaux ────────────────────────────────────────────
+    // Nombre de réservations par créneau, par magasin. Lecture publique (un
+    // client ne peut pas lire les commandes des autres pour compter lui-même) ;
+    // écriture réservée à la Cloud Function.
+
+    match /slotCounts/{shopId} {
+      allow read:  if true;
+      allow write: if false;
+    }
+
+    // ── Campaigns ─────────────────────────────────────────────────────────
+    // Campagnes de notifications push envoyées à tous les clients.
+    // Création réservée au compte maître ; l'envoi effectif est fait par la
+    // Cloud Function déclenchée à la création du document.
+    // Lecture publique : navigation invité — la dernière promo s'affiche dès
+    // l'ouverture de l'app, avant toute connexion.
+    // Mise à jour interdite côté client (statut/compteurs écrits par la CF).
+
+    match /campaigns/{campaignId} {
+      allow read:   if true;
+      allow create: if isAdmin()
+                    && request.resource.data.createdBy == request.auth.uid;
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+  }
+}

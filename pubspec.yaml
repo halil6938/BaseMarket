@@ -1,0 +1,90 @@
+name: click_collect_base
+description: "Click & Collect - Drive sans paiement in-app"
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.11.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  flutter_web_plugins:
+    sdk: flutter
+
+  # -- Firebase (plan Blaze) --
+  firebase_core: ^3.15.0
+  cloud_firestore: ^5.6.7
+  firebase_auth: ^5.5.4
+  firebase_storage: ^12.4.5
+  firebase_messaging: ^15.2.5        # Web Push (FCM) pour notifs push PWA
+
+  # -- State management --
+  flutter_riverpod: ^2.6.1
+
+  # -- Navigation --
+  go_router: ^14.8.1
+
+  # -- Mod�les / s�rialisation --
+  freezed_annotation: ^3.0.0
+  json_annotation: ^4.9.0
+
+  # -- UI / design --
+  barcode_widget: ^2.0.4           # Code-barres Code128 (total final — compatible caisses)
+  pdf: ^3.11.2                     # Génération ticket de caisse PDF
+  printing: ^5.13.2                # Impression / partage du ticket
+  google_fonts: ^6.2.1
+  cupertino_icons: ^1.0.8
+  video_player: ^2.9.2             # Vidéo d'ouverture client (web : balise <video>)
+
+  # -- Fonctionnalit�s m�tier --
+  image_picker: ^1.1.2               # Photo produit (web : ouvre file picker)
+  image: ^4.2.0                      # Compression d'image Dart-pure (web-compatible)
+  url_launcher: ^6.3.1               # T�l�phone + ouvrir cartes
+
+  # -- Stockage local --
+  shared_preferences: ^2.3.4         # Pr�f�rences simples (mode client/commer�ant, lastShopId)
+
+  # -- Utilitaires --
+  intl: ^0.20.2                      # Formats EUR + dates FR (align� avec flutter_localizations)
+  uuid: ^4.5.1
+  http: ^1.2.2                       # Appels API Open Food Facts (scan EAN → nom + poids)
+  lucide_icons_flutter: ^4.0.3
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+  # G�n�ration de code
+  build_runner: ^2.4.15
+  freezed: ^3.0.6
+  json_serializable: ^6.9.5
+  custom_lint: ^0.7.5
+  riverpod_lint: ^2.6.4
+
+  # G�n�ration des icônes launcher
+  flutter_launcher_icons: ^0.14.3
+
+flutter_launcher_icons:
+  android: false
+  ios: false
+  image_path: "assets/images/icon.png"
+  web:
+    generate: true
+    image_path: "assets/images/icon.png"
+    background_color: "#ffffff"
+    theme_color: "#000000"
+
+flutter:
+  uses-material-design: true
+
+  # Localisation FR : � activer quand on ajoutera lib/l10n/app_fr.arb + l10n.yaml
+  # generate: true
+
+  assets:
+    - assets/images/
+    - assets/images/categories/
+    - assets/icons/
+    - assets/videos/

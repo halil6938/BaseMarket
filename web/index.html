@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="description" content="Click & Collect - Drive sans paiement in-app">
+
+  <!-- iOS meta tags & icons -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Click & Collect">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+
+  <!-- Favicon -->
+  <link rel="icon" type="image/png" href="favicon.png"/>
+
+  <title>Click &amp; Collect</title>
+  <link rel="manifest" href="manifest.json">
+</head>
+<body>
+  <script src="flutter_bootstrap.js" async></script>
+
+  <!-- Installation de la PWA : on capte l'événement du navigateur (qui peut
+       survenir avant que Flutter soit prêt) et on l'expose à l'app Dart. -->
+  <script>
+    (function () {
+      var deferredPrompt = null;
+
+      window.addEventListener('beforeinstallprompt', function (e) {
+        // Empêche la mini-barre native : on propose l'installation nous-mêmes.
+        e.preventDefault();
+        deferredPrompt = e;
+      });
+
+      window.addEventListener('appinstalled', function () {
+        deferredPrompt = null;
+      });
+
+      /// L'app tourne-t-elle déjà en mode installé (écran d'accueil) ?
+      window.ccIsStandalone = function () {
+        return window.matchMedia('(display-mode: standalone)').matches ||
+               window.navigator.standalone === true;
+      };
+
+      /// Le navigateur propose-t-il l'installation (Android / Chrome desktop) ?
+      window.ccCanInstall = function () {
+        return deferredPrompt !== null;
+      };
+
+      window.ccIsIos = function () {
+        return /iphone|ipad|ipod/i.test(window.navigator.userAgent);
+      };
+
+      /// Affiche l'invite native d'installation.
+      window.ccPromptInstall = function () {
+        if (!deferredPrompt) return;
+        var p = deferredPrompt;
+        deferredPrompt = null;
+        p.prompt();
+      };
+    })();
+  </script>
+
+  <!-- Auto-mise à jour de la PWA : les nouvelles versions sont détectées et
+       téléchargées en continu, mais le rechargement automatique n'est permis
+       qu'au DÉMARRAGE. En pleine session (ex : retour de l'appareil photo
+       pendant l'ajout d'un produit), recharger ferait perdre la saisie en
+       cours — la mise à jour s'appliquera au prochain lancement, garanti par
+       les en-têtes no-cache. -->
+  <script>
+    (function () {
+      if (!('serviceWorker' in navigator)) return;
+      var refreshing = false;
+      var allowReloadUntil = Date.now() + 15000; // 15 s après le chargement
+      navigator.serviceWorker.addEventListener('controllerchange', function () {
+        if (refreshing) return;
+        if (Date.now() > allowReloadUntil) return; // session en cours : ne pas recharger
+        refreshing = true;
+        window.location.reload();
+      });
+      navigator.serviceWorker.ready.then(function (reg) {
+        function promote(worker) {
+          if (!worker) return;
+          worker.addEventListener('statechange', function () {
+            if (worker.state === 'installed' &&
+                navigator.serviceWorker.controller) {
+              worker.postMessage('skipWaiting');
+            }
+          });
+        }
+
+        // Vérifie si une nouvelle version est en ligne ; si une version est
+        // déjà installée et en attente, on l'active immédiatement.
+        function checkForUpdate() {
+          if (reg.waiting && navigator.serviceWorker.controller) {
+            reg.waiting.postMessage('skipWaiting');
+            return;
+          }
+          reg.update().catch(function () {
+            /* hors ligne : on réessaiera au prochain déclencheur */
+          });
+        }
+
+        reg.addEventListener('updatefound', function () {
+          promote(reg.installing);
+        });
+
+        // 1. Au chargement de la page (démarrage à froid).
+        checkForUpdate();
+
+        // 2. Au retour au premier plan — cas le plus fréquent sur mobile,
+        //    où la PWA est mise en veille puis reprise sans rechargement.
+        document.addEventListener('visibilitychange', function () {
+          if (document.visibilityState === 'visible') checkForUpdate();
+        });
+
+        // 3. Périodiquement, pour les sessions restées ouvertes longtemps.
+        setInterval(checkForUpdate, 30 * 60 * 1000); // 30 min
+      });
+    })();
+  </script>
+</body>
+</html>
