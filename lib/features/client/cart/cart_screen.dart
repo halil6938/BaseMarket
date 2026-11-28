@@ -210,6 +210,8 @@ class _CartScreenState extends ConsumerState<CartScreen> {
             'name': '${l.product.name} (${formatWeight(l.grams)})',
             'price': double.parse(l.subtotal.toStringAsFixed(2)),
             'qty': 1,
+            // Poids choisi : la Cloud Function recalcule le prix à partir de lui.
+            'grams': l.grams,
             'scanned': false,
           };
         }

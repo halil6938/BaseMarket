@@ -10,8 +10,63 @@ const {
   FieldPath,
 } = require('firebase-admin/firestore');
 const { getMessaging } = require('firebase-admin/messaging');
+const { priceOrder } = require('./order_pricing');
 
 initializeApp();
+
+// Commandes en cours (pending / preparing) autorisées par client et par
+// magasin : empêche un compte de bloquer tous les créneaux d'un magasin.
+const MAX_OPEN_ORDERS_PER_CLIENT = 3;
+
+/**
+ * Vérifie une commande qui vient d'être créée : prix recalculés depuis les
+ * produits (le client ne fixe jamais un prix) et limite de commandes en
+ * cours. Renvoie la commande corrigée, ou null si elle a été annulée.
+ */
+async function verifyNewOrder(db, ref, order) {
+  const cancel = async (reason) => {
+    console.log(`Commande ${ref.id} annulée : ${reason}`);
+    await ref.update({
+      status: 'cancelled',
+      cancelledAt: FieldValue.serverTimestamp(),
+      cancelReason: reason,
+    });
+    return null;
+  };
+
+  const open = await db.collection('orders')
+    .where('clientId', '==', order.clientId)
+    .get();
+  const openHere = open.docs.filter((d) => {
+    const o = d.data();
+    return o.shopId === order.shopId && ['pending', 'preparing'].includes(o.status);
+  }).length;
+  if (openHere > MAX_OPEN_ORDERS_PER_CLIENT) {
+    return cancel(`plus de ${MAX_OPEN_ORDERS_PER_CLIENT} commandes en cours`);
+  }
+
+  const ids = [...new Set((order.items || []).map((i) => i && i.productId)
+    .filter((id) => typeof id === 'string' && id.length > 0))];
+  const snaps = ids.length
+    ? await db.getAll(...ids.map((id) => db.collection('products').doc(id)))
+    : [];
+  const products = new Map(snaps.filter((s) => s.exists).map((s) => [s.id, s.data()]));
+
+  const priced = priceOrder(order, products);
+  if (priced.error) return cancel(priced.error);
+
+  const changed = priced.total !== order.totalEstimated;
+  if (changed) {
+    console.log(`Commande ${ref.id} : total client ${order.totalEstimated} → ${priced.total}`);
+  }
+  await ref.update({
+    items: priced.items,
+    totalEstimated: priced.total,
+    priceVerified: true,
+    ...(changed ? { clientTotal: order.totalEstimated } : {}),
+  });
+  return { ...order, items: priced.items, totalEstimated: priced.total };
+}
 
 // Nom affiché dans les notifications de campagne sans titre.
 const APP_NAME = 'Click & Collect';
@@ -23,13 +78,17 @@ const APP_NAME = 'Click & Collect';
 exports.notifyMerchantNewOrder = onDocumentCreated(
   { document: 'orders/{orderId}', region: 'europe-west1' },
   async (event) => {
-    const order = event.data.data();
+    let order = event.data.data();
     if (!order) return;
 
     const shopId = order.shopId;
     const customerName = order.customerName || 'Un client';
 
     try {
+      // 0. Prix recalculés côté serveur avant de prévenir le commerçant.
+      order = await verifyNewOrder(getFirestore(), event.data.ref, order);
+      if (!order) return;
+
       // 1. Trouver le propriétaire du magasin
       const shopSnap = await getFirestore().collection('shops').doc(shopId).get();
       if (!shopSnap.exists) {
