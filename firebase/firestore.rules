@@ -57,10 +57,30 @@ service cloud.firestore {
     /// Place restante sur un créneau de retrait. Le compteur est tenu à jour
     /// par la Cloud Function syncSlotCounts. 2 = kMaxBookingsPerSlot (app).
     function slotHasRoom(shopId, slot) {
-      return !(slot is string) ||
+      return slot is string && slot.size() <= 40 && (
         !exists(/databases/$(database)/documents/slotCounts/$(shopId)) ||
         get(/databases/$(database)/documents/slotCounts/$(shopId))
-          .data.get('counts', {}).get(slot, 0) < 2;
+          .data.get('counts', {}).get(slot, 0) < 2);
+    }
+
+    /// Commande bien formée : uniquement les champs écrits par l'app, types
+    /// et tailles bornés. Prix et total sont recalculés par la Cloud Function
+    /// notifyMerchantNewOrder à partir des produits (jamais crus du client).
+    function validNewOrder(d) {
+      return d.keys().hasOnly(['shopId', 'shopName', 'clientId',
+               'customerPhone', 'customerName', 'items', 'totalEstimated',
+               'currency', 'status', 'statusHistory', 'createdAt',
+               'pickupSlot'])
+        && d.shopId is string
+        && d.shopName is string && d.shopName.size() <= 100
+        && d.customerPhone is string && d.customerPhone.size() <= 30
+        && d.get('customerName', '') is string
+        && d.get('customerName', '').size() <= 60
+        && d.items is list && d.items.size() > 0 && d.items.size() <= 100
+        && d.totalEstimated is number
+        && d.currency == 'EUR'
+        && d.statusHistory == []
+        && d.createdAt == request.time;
     }
 
     // ── Users ─────────────────────────────────────────────────────────────
@@ -119,7 +139,10 @@ service cloud.firestore {
     match /products/{productId} {
       allow read:   if true;
       allow create: if isAuth() && ownsWrittenShop();
-      allow update: if isAuth() && isShopOwner(resource.data.shopId);
+      // Le shopId est figé : sinon un commerçant pourrait déplacer son
+      // produit dans le catalogue d'un autre magasin.
+      allow update: if isAuth() && isShopOwner(resource.data.shopId)
+                    && request.resource.data.shopId == resource.data.shopId;
       allow delete: if isAuth() && isShopOwner(resource.data.shopId);
     }
 
@@ -135,6 +158,7 @@ service cloud.firestore {
       allow create: if isAuth()
                     && request.resource.data.clientId == request.auth.uid
                     && request.resource.data.status == 'pending'
+                    && validNewOrder(request.resource.data)
                     && !maintenanceOn()
                     && !shopBlocked(request.resource.data.shopId)
                     && slotHasRoom(request.resource.data.shopId,
