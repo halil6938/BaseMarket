@@ -42,7 +42,9 @@ class _ClientIntroScreenState extends ConsumerState<ClientIntroScreen> {
     final c = VideoPlayerController.asset(ClientIntroScreen._introAsset);
     _controller = c;
     try {
-      await c.initialize();
+      // Certains mobiles ne préchargent jamais la vidéo : sans limite,
+      // l'app resterait bloquée sur le logo.
+      await c.initialize().timeout(const Duration(seconds: 5));
       await c.setVolume(0); // muet : autoplay autorisé par les navigateurs
       c.addListener(_onTick);
       await c.play();

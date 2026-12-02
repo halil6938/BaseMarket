@@ -85,8 +85,9 @@ class _ClientHomeScreenState extends ConsumerState<ClientHomeScreen> {
       });
 
       // Rattaché au compte connecté AU MOMENT du renouvellement.
-      _tokenRefreshSub ??=
-          FirebaseMessaging.instance.onTokenRefresh.listen((newToken) {
+      _tokenRefreshSub ??= FirebaseMessaging.instance.onTokenRefresh.listen((
+        newToken,
+      ) {
         final current = ref.read(currentUidProvider);
         if (current == null) return;
         FirebaseFirestore.instance.collection('users').doc(current).update({
@@ -149,6 +150,7 @@ class _ClientHomeScreenState extends ConsumerState<ClientHomeScreen> {
     final unreadCampaigns = ref.watch(unreadCampaignsCountProvider);
 
     return Scaffold(
+      floatingActionButton: const InstallAppButton(),
       appBar: AppBar(
         leading: Padding(
           padding: const EdgeInsets.only(left: 20),
@@ -196,28 +198,43 @@ class _ClientHomeScreenState extends ConsumerState<ClientHomeScreen> {
           const SizedBox(width: 8),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
+      body: Stack(
         children: [
-          const Text('Nos magasins',
-              style: TextStyle(fontSize: 28, fontWeight: FontWeight.w500)),
-          const SizedBox(height: 6),
-          const Text('Choisissez où retirer vos courses',
-              style: TextStyle(fontSize: 15, color: AppTheme.text2)),
-          // Proposition d'installation sur l'écran d'accueil (masquée si
+          ListView(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 96),
+            children: [
+              const Text(
+                'Nos magasins',
+                style: TextStyle(fontSize: 28, fontWeight: FontWeight.w500),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Choisissez où retirer vos courses',
+                style: TextStyle(fontSize: 15, color: AppTheme.text2),
+              ),
+              const SizedBox(height: 24),
+              ..._buildShopList(shopsAsync, isSuperAdmin),
+              const SizedBox(height: 40),
+              const _HowItWorks(),
+            ],
+          ),
+          // Cadre d'installation qui descend par-dessus l'accueil (masqué si
           // l'app est déjà installée ou si le navigateur ne le permet pas).
-          const InstallAppBanner(),
-          const SizedBox(height: 24),
-          ..._buildShopList(shopsAsync, isSuperAdmin),
-          const SizedBox(height: 40),
-          const _HowItWorks(),
+          const Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: InstallAppBanner(),
+          ),
         ],
       ),
     );
   }
 
   List<Widget> _buildShopList(
-      AsyncValue<List<Shop>> shopsAsync, bool isSuperAdmin) {
+    AsyncValue<List<Shop>> shopsAsync,
+    bool isSuperAdmin,
+  ) {
     return shopsAsync.when(
       loading: () => const [
         Padding(
@@ -276,8 +293,7 @@ class _ShopCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final unavailable = shop.blockedByAdmin || !shop.isOpen;
-    final schedule =
-        ref.watch(shopWeeklyScheduleProvider(shop.id)).valueOrNull;
+    final schedule = ref.watch(shopWeeklyScheduleProvider(shop.id)).valueOrNull;
     final bookings = ref.watch(slotBookingsProvider(shop.id)).valueOrNull;
     final next = schedule == null || bookings == null || unavailable
         ? null
@@ -306,13 +322,19 @@ class _ShopCard extends ConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(shop.name,
-                        style: const TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.w500)),
+                    Text(
+                      shop.name,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
                     Text(
                       '${shop.address.street}, ${shop.address.postalCode} ${shop.address.city}',
                       style: const TextStyle(
-                          fontSize: 14, color: AppTheme.text2),
+                        fontSize: 14,
+                        color: AppTheme.text2,
+                      ),
                     ),
                     const SizedBox(height: 12),
                     const DashedLine(),
@@ -325,13 +347,15 @@ class _ShopCard extends ConsumerWidget {
                           child: Text(
                             unavailable
                                 ? (shop.blockedByAdmin
-                                    ? 'Bloqué par l\'administration'
-                                    : 'Commandes indisponibles pour le moment')
+                                      ? 'Bloqué par l\'administration'
+                                      : 'Commandes indisponibles pour le moment')
                                 : next == null
-                                    ? 'Aucun créneau libre cette semaine'
-                                    : 'Retrait dès ${_nextLabel(next)}',
+                                ? 'Aucun créneau libre cette semaine'
+                                : 'Retrait dès ${_nextLabel(next)}',
                             style: const TextStyle(
-                                fontSize: 13, color: AppTheme.text2),
+                              fontSize: 13,
+                              color: AppTheme.text2,
+                            ),
                           ),
                         ),
                       ],
@@ -348,8 +372,10 @@ class _ShopCard extends ConsumerWidget {
               else
                 const Padding(
                   padding: EdgeInsets.only(top: 10),
-                  child: Icon(LucideIcons300.chevronRight,
-                      color: AppTheme.muted),
+                  child: Icon(
+                    LucideIcons300.chevronRight,
+                    color: AppTheme.muted,
+                  ),
                 ),
             ],
           ),
@@ -377,11 +403,14 @@ class _HowItWorks extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('Comment ça marche',
-            style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
-                color: AppTheme.muted)),
+        const Text(
+          'Comment ça marche',
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+            color: AppTheme.muted,
+          ),
+        ),
         const SizedBox(height: 12),
         for (var i = 0; i < _steps.length; i++)
           Container(
@@ -396,20 +425,26 @@ class _HowItWorks extends StatelessWidget {
               children: [
                 SizedBox(
                   width: 28,
-                  child: Text('${i + 1}',
-                      style: AppTheme.mono(
-                          fontSize: 13, color: AppTheme.muted)),
+                  child: Text(
+                    '${i + 1}',
+                    style: AppTheme.mono(fontSize: 13, color: AppTheme.muted),
+                  ),
                 ),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(_steps[i].$1,
-                          style:
-                              const TextStyle(fontWeight: FontWeight.w500)),
-                      Text(_steps[i].$2,
-                          style: const TextStyle(
-                              fontSize: 14, color: AppTheme.text2)),
+                      Text(
+                        _steps[i].$1,
+                        style: const TextStyle(fontWeight: FontWeight.w500),
+                      ),
+                      Text(
+                        _steps[i].$2,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          color: AppTheme.text2,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -430,10 +465,12 @@ class _EmptyView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => const Padding(
-        padding: EdgeInsets.symmetric(vertical: 24),
-        child: Text('Aucun magasin disponible pour le moment',
-            style: TextStyle(color: AppTheme.text2)),
-      );
+    padding: EdgeInsets.symmetric(vertical: 24),
+    child: Text(
+      'Aucun magasin disponible pour le moment',
+      style: TextStyle(color: AppTheme.text2),
+    ),
+  );
 }
 
 class _ErrorView extends StatelessWidget {
@@ -448,16 +485,20 @@ class _ErrorView extends StatelessWidget {
         children: [
           const Icon(LucideIcons300.wifiOff, color: AppTheme.muted),
           const SizedBox(height: 12),
-          const Text('Impossible de charger les magasins',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontWeight: FontWeight.w500)),
+          const Text(
+            'Impossible de charger les magasins',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontWeight: FontWeight.w500),
+          ),
           const SizedBox(height: 8),
           // Affiche l'erreur exacte pour le diagnostic
           Text(
             message,
             textAlign: TextAlign.center,
             style: TextStyle(
-                fontSize: 12, color: Theme.of(context).colorScheme.error),
+              fontSize: 12,
+              color: Theme.of(context).colorScheme.error,
+            ),
           ),
         ],
       ),
